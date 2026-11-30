@@ -386,7 +386,7 @@ function schud(a, R) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { c
 const store = {
   key: k => `${SITE}:v8:${ymd}:${k}`,
   get(k) { try { return JSON.parse(localStorage.getItem(this.key(k))); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(this.key(k), JSON.stringify(v)); } catch {} },
+  set(k, v) { try { localStorage.setItem(this.key(k), JSON.stringify(v)); } catch {} try { speelDag(); } catch {} },
   wis() { try { Object.keys(localStorage).filter(k => k.startsWith(`${SITE}:v8:${ymd}:`)).forEach(k => localStorage.removeItem(k)); } catch {} }
 };
 const fmtT = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -428,8 +428,10 @@ function uitslag(P, kop, score, extra) {
   const pz = huidig(), dier = DIER[pz[5]], g = GAST[pz[0]];
   zeg(score >= 100 && g.klaar[3] ? g.klaar[3] : score >= 75 ? g.klaar[0] : score >= 45 ? g.klaar[1] : g.klaar[2]);
   P.innerHTML = `<div class="uitslag"><span class="icoon">${dier}</span><span class="small">${VERLEDEN ? "Klaar voor deze dag" : "Klaar voor vandaag"}</span><h2>${kop}</h2><div class="score"><span class="big">${score}</span><span class="small">/ 100</span></div></div>
+    <div class="row" style="justify-content:center"><button class="btn" id="deel">Deel je uitslag</button></div>
     ${extra || ""}
     <p class="small" style="margin:0">${VERLEDEN ? "Je kunt tot vier dagen terug spelen." : "Morgen staat hier een nieuwe puzzel."} <a href="#">Terug naar alle puzzels</a></p>`;
+  $("#deel").onclick = deel;
 }
 </script>
 <script>
@@ -912,10 +914,69 @@ function home() {
   app.innerHTML = topbar() + `<section class="hero">
     <h1>Vijf puzzels, <em>elke dag nieuw</em></h1>
     <p>${af === PUZZELS.length ? (VERLEDEN ? "Alles van deze dag gespeeld. Kies hieronder een andere dag." : "Alles gespeeld. Morgen staan hier vijf nieuwe puzzels. Of speel hieronder een eerdere dag.") : "Raadsels, dieren, kaarten en tijd."}</p>
-    <div class="voortgang"><div class="balk"><i style="width:${af / PUZZELS.length * 100}%"></i></div><span class="small">${af} van ${PUZZELS.length} gespeeld</span></div></section>
+    <div class="voortgang"><div class="balk"><i style="width:${af / PUZZELS.length * 100}%"></i></div><span class="small">${af} van ${PUZZELS.length} gespeeld</span></div>${af === PUZZELS.length ? `<div class="row" style="margin-top:8px"><button class="btn" id="deel">Deel je uitslag</button></div>` : ""}</section>
     ${dagkiezer(PUZZELS.map(p => p[0]))}
     <nav class="kaarten">${PUZZELS.map(([id, t, d, duur, , dier, kleur]) => (id === "wie" && (d = `${VERLEDEN ? "Deze dag" : "Vandaag"}: ${kiesVanaf(WIE).map(r => r.soort.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " en $1")}. Je krijgt steeds een tip erbij. Hoe eerder je het weet, hoe meer punten.`.replace("; je", ". Je")), 0) || `<a class="pz" href="#${id}" style="--c:${kleur}"><span class="icoon">${DIER[dier]}</span><span>${id === "wie" ? `<span class="tag">Aanrader</span>` : ""}<span class="gastnaam">Met ${GAST[id].naam} ${GAST[id].soort}</span><h2>${t}</h2><p>${d}</p></span><span class="meta">${stand(id)}<span class="small">${duur}</span></span></a>`).join("")}</nav>
     <footer>Je voortgang blijft alleen in deze browser bewaard. Om middernacht staan er nieuwe puzzels klaar. Je kunt tot vier dagen terug spelen.</footer>`;
+  if ($("#deel")) $("#deel").onclick = deel;
+}
+/* ---------- Deelknop: uitslag in emoji, zonder antwoorden ---------- */
+const DEEL_URL = "https://faunatiek.nl/?bron=gedeeld";
+const blok = (goed, half) => goed ? "🟩" : half ? "🟨" : "🟥";
+const DEEL_REGEL = {
+  wie: s => (s.pts || []).map(p => blok(p >= 16, p > 0)).join(""),         /* 🟩 bij tip 1-2, 🟨 later geraden, 🟥 niet */
+  ketting: s => (s.pts || []).map(p => blok(p >= 10, p > 0)).join(""),     /* 🟩 zonder hulp of fout, 🟨 met hulp, 🟥 overgeslagen */
+  kaart: s => `🎯 ${(s.pts || []).filter(p => p >= 7).length}/10`,          /* plekken die als "Goed!" telden (7+ punten) */
+  tijdlijn: s => `⏳ ${s.goed || 0} goed${s.levens > 0 ? " " + "❤️".repeat(s.levens) : ""}`,
+  gokhok: s => (s.a || []).map(x => blok(x.p >= 7, x.raak ?? x.p > 0)).join("") /* 🟩 raak met smalle marge, 🟨 raak, 🟥 ernaast */
+};
+function deelTekst() {
+  const regels = PUZZELS.map(([id, titel]) => { const s = store.get(id); return s?.done && DEEL_REGEL[id] ? `${titel} ${DEEL_REGEL[id](s)}` : ""; }).filter(Boolean);
+  return [`${SITE} ${dagNaam(ymd, { day: "numeric", month: "short" }).replace(".", "")} 🦊`, ...regels, DEEL_URL].join("\n");
+}
+async function deel(e) {
+  const b = e.currentTarget, tekst = deelTekst();
+  telEvent("gedeeld", "Uitslag gedeeld");
+  if (TIK && navigator.share) {
+    try { await navigator.share({ text: tekst }); return; } catch (f) { if (f?.name === "AbortError") return; }
+  }
+  let ok = false;
+  try { await navigator.clipboard.writeText(tekst); ok = true; } catch {}
+  if (!ok) try {
+    const t = document.createElement("textarea"); t.value = tekst; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;opacity:0";
+    document.body.append(t); t.select(); ok = document.execCommand("copy"); t.remove();
+  } catch {}
+  b.textContent = ok ? "Gekopieerd!" : "Kopiëren lukte niet";
+  clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = "Deel je uitslag"; }, 2000);
+}
+
+/* ---------- Terugkomers meten: GoatCounter-events op basis van speeldagen in deze browser ----------
+   Faunatiek:speeldagen = lijst datums (Europe/Amsterdam) waarop iemand iets in een puzzel deed.
+   Faunatiek:meting = welke eenmalige events al verstuurd zijn. Zet Faunatiek:debug op 1 om events in de console te zien. */
+const SPEELDAGEN = `${SITE}:speeldagen`, METING = `${SITE}:meting`;
+function telEvent(pad, titel, poging = 0) {
+  if (!poging) try { if (TESTMODUS || localStorage.getItem(`${SITE}:debug`)) console.info(`[${SITE}] event:`, pad); } catch {}
+  if (TESTMODUS) return;
+  try { if (window.goatcounter && window.goatcounter.count) return window.goatcounter.count({ path: pad, title: titel, event: true }); } catch { return; }
+  if (poging < 10) setTimeout(() => telEvent(pad, titel, poging + 1), 1000); /* script nog aan het laden: even wachten */
+}
+let speelDagGeteld = false;
+function speelDag() {
+  if (speelDagGeteld) return;
+  speelDagGeteld = true;
+  try {
+    let dagen = JSON.parse(localStorage.getItem(SPEELDAGEN));
+    if (!Array.isArray(dagen)) /* eerste keer na deze update: spelers van vóór de meting herkennen aan hun bewaarde puzzels */
+      dagen = [...new Set(Object.keys(localStorage).map(k => (k.match(/^Faunatiek:v8:(\d{4}-\d\d-\d\d):/) || [])[1]).filter(d => d && d < VANDAAG))].sort();
+    if (dagen.includes(VANDAAG)) return;
+    const m = JSON.parse(localStorage.getItem(METING)) || {}, nieuw = !dagen.length;
+    dagen.push(VANDAAG);
+    localStorage.setItem(SPEELDAGEN, JSON.stringify(dagen));
+    if (nieuw) telEvent("speler-nieuw", "Nieuwe speler");
+    else if (m.terug !== VANDAAG) { m.terug = VANDAAG; telEvent("speler-terug", "Speler komt terug"); }
+    for (const n of [3, 7, 30]) if (dagen.length >= n && !m["reeks" + n]) { m["reeks" + n] = true; telEvent(`reeks-${n}`, `${n} dagen gespeeld`); }
+    localStorage.setItem(METING, JSON.stringify(m));
+  } catch {}
 }
 function route() {
   ruimOp();
